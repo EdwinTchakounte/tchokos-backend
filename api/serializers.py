@@ -139,7 +139,38 @@ class OrderCreateSerializer(serializers.Serializer):
     def validate_items(self, value):
         if not value:
             raise serializers.ValidationError("Le panier est vide.")
+        ids = {it["product_id"] for it in value}
+        if Product.objects.filter(id__in=ids, is_active=True).count() != len(ids):
+            raise serializers.ValidationError(
+                "Un article de votre panier n'est plus disponible. Retirez-le puis réessayez."
+            )
         return value
+
+    def validate_phone(self, value):
+        digits = "".join(c for c in value if c.isdigit())
+        if not 8 <= len(digits) <= 15:
+            raise serializers.ValidationError("Numéro de téléphone incomplet ou incorrect.")
+        return value.strip()
+
+    def validate(self, attrs):
+        # Même règle que la vue : sans pay_online, « pas de livraison = payer ».
+        pay_online = attrs.get("pay_online")
+        if pay_online is None:
+            pay_online = not attrs.get("with_delivery", True)
+        if pay_online:
+            digits = "".join(c for c in attrs["phone"] if c.isdigit())
+            if digits.startswith("00"):
+                digits = digits[2:]
+            if digits.startswith("237"):
+                digits = digits[3:]
+            if not (len(digits) == 9 and digits.startswith("6")):
+                raise serializers.ValidationError(
+                    {"phone": ["Pour payer en ligne, indiquez un numéro MTN ou Orange du "
+                               "Cameroun à 9 chiffres, commençant par 6."]}
+                )
+            # Format attendu par Tara et par le rapprochement des paiements.
+            attrs["phone"] = digits
+        return attrs
 
 
 class ContactSerializer(serializers.Serializer):

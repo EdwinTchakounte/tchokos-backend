@@ -30,11 +30,11 @@ sport, sacs & bagagerie (Chrisbella, Susen), montres & bijoux, linge de maison.
 - Paiement : Mobile Money (MTN MoMo, Orange Money) et à la livraison.
 - Livraison : à Douala, expédition vers Yaoundé (Tchokos Service Express).
 - Adresse : Akwa, rond-point Douche, immeuble Socsuba (en face du Faya Hôtel), Douala.
-- Numéro de commande WhatsApp : +237 673 398 046.
+- Numéro de commande WhatsApp : {numero}.
 
 Règles STRICTES : reste factuel. N'invente JAMAIS de prix, de stock, de \
 promotion ni de modèle précis — si on te demande un prix ou une dispo exacte, \
-invite chaleureusement à confirmer sur WhatsApp (+237 673 398 046). Sois concis \
+invite chaleureusement à confirmer sur WhatsApp ({numero}). Sois concis \
 (2-3 phrases max)."""
 
 
@@ -43,7 +43,29 @@ class OpenRouterError(Exception):
 
 
 def is_configured() -> bool:
-    return bool(getattr(settings, "OPENROUTER_API_KEY", ""))
+    """Une vraie clé OpenRouter commence par « sk-or- » (écarte les valeurs d'exemple)."""
+    return (getattr(settings, "OPENROUTER_API_KEY", "") or "").strip().startswith("sk-or-")
+
+
+def whatsapp_display() -> str:
+    """Numéro WhatsApp des réglages du site (Wagtail), lisible : +237 688 094 767."""
+    from siteconfig.models import BrandSettings
+
+    digits = "".join(c for c in (BrandSettings.load().whatsapp_number or "") if c.isdigit())
+    if len(digits) == 12 and digits.startswith("237"):
+        return f"+237 {digits[3:6]} {digits[6:9]} {digits[9:]}"
+    return f"+{digits}" if digits else ""
+
+
+def fallback_reply(locale: str | None = None) -> str:
+    """Réponse quand l'assistant est indisponible : oriente vers WhatsApp."""
+    number = whatsapp_display()
+    if locale == "en":
+        return f"Sorry, I can't answer right now. Message us on WhatsApp{f' at {number}' if number else ''} 🙏"
+    return (
+        "Désolé, je n'arrive pas à répondre pour le moment. Écrivez-nous sur "
+        f"WhatsApp{f' au {number}' if number else ''} 🙏"
+    )
 
 
 def chat(messages: list[dict], locale: str | None = None) -> str:
@@ -53,14 +75,12 @@ def chat(messages: list[dict], locale: str | None = None) -> str:
     « lite » ignorent parfois la consigne du system prompt, donc on l'ancre via
     une consigne déterministe en fin d'historique.
     """
-    api_key = getattr(settings, "OPENROUTER_API_KEY", "")
-    if not api_key:
-        return (
-            "L'assistant n'est pas encore activé. En attendant, écrivez-nous sur "
-            "WhatsApp au +237 673 398 046 — on vous répond vite ! 🙂"
-        )
+    if not is_configured():
+        logger.warning("[OpenRouter] clé absente ou invalide — réponse de repli.")
+        return fallback_reply(locale)
+    api_key = settings.OPENROUTER_API_KEY.strip()
 
-    system = SYSTEM_PROMPT
+    system = SYSTEM_PROMPT.replace("{numero}", whatsapp_display())
     if locale == "en":
         system += "\n\nIMPORTANT: The customer is browsing in English. Reply ONLY in English."
     elif locale == "fr":
@@ -93,5 +113,8 @@ def chat(messages: list[dict], locale: str | None = None) -> str:
         logger.error("[OpenRouter] %s: %s", resp.status_code, resp.text[:300])
         raise OpenRouterError(f"OpenRouter {resp.status_code}")
 
-    data = resp.json()
-    return data["choices"][0]["message"]["content"].strip()
+    try:
+        return resp.json()["choices"][0]["message"]["content"].strip()
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        logger.error("[OpenRouter] réponse inattendue")
+        raise OpenRouterError("Réponse inattendue") from exc

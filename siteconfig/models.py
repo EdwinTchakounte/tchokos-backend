@@ -159,3 +159,23 @@ class DeliverySettings(BaseGenericSetting):
 
     class Meta:
         verbose_name = "Livraison"
+
+
+class ContactMessage(models.Model):
+    """Message reçu par le formulaire de contact (conservé même si l'e-mail échoue)."""
+
+    name = models.CharField("nom", max_length=150)
+    email = models.EmailField("email", blank=True)
+    phone = models.CharField("téléphone", max_length=30, blank=True)
+    message = models.TextField("message")
+    email_sent = models.BooleanField("transmis par e-mail", default=False)
+    handled = models.BooleanField("traité", default=False)
+    created_at = models.DateTimeField("reçu le", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "message de contact"
+        verbose_name_plural = "messages de contact"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.name} ({self.created_at:%d/%m/%Y})"

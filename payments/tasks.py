@@ -11,7 +11,7 @@ import logging
 import time
 from datetime import timedelta
 
-from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import Payment
@@ -27,9 +27,19 @@ RECONCILE_AFTER = timedelta(minutes=2)
 # Délai avant d'abandonner un paiement en attente.
 GIVE_UP_AFTER = timedelta(hours=24)
 
+# Délai avant de clore une demande que Tara ne connaît pas.
+UNKNOWN_AFTER = timedelta(minutes=30)
+
 # Tara throttle ~3 req/min : on espace les appels.
 INTER_CALL_DELAY = 2.0
 RATE_LIMIT_RETRY_DELAY = 25.0
+
+
+def _give_up(payment: Payment, motif: str) -> None:
+    """Clôt un paiement resté en attente, sauf si un webhook l'a traité entre-temps."""
+    Payment.objects.filter(pk=payment.pk, statut=Payment.Statut.EN_ATTENTE).update(
+        statut=Payment.Statut.REJETE, motif_rejet=motif, updated_at=timezone.now()
+    )
 
 
 def reconcile_pending_payments(*, batch_size: int = 100) -> dict:
@@ -39,15 +49,21 @@ def reconcile_pending_payments(*, batch_size: int = 100) -> dict:
     now = timezone.now()
     stale_threshold = now - RECONCILE_AFTER
     timeout_threshold = now - GIVE_UP_AFTER
+    unknown_threshold = now - UNKNOWN_AFTER
 
     base_qs = (
         Payment.objects.filter(
             statut=Payment.Statut.EN_ATTENTE,
             source=Payment.Source.MOBILE_MONEY,
-            gateway_initiated_at__lte=stale_threshold,
+        )
+        # Sans gateway_initiated_at, la demande a échoué avant la réponse de
+        # Tara : on se base sur la date de création pour ne pas l'oublier.
+        .filter(
+            Q(gateway_initiated_at__lte=stale_threshold)
+            | Q(gateway_initiated_at__isnull=True, created_at__lte=stale_threshold)
         )
         .exclude(provider_code="")
-        .order_by("gateway_initiated_at")[:batch_size]
+        .order_by("created_at")[:batch_size]
     )
 
     summary = {
@@ -56,15 +72,6 @@ def reconcile_pending_payments(*, batch_size: int = 100) -> dict:
     }
 
     for idx, payment in enumerate(base_qs):
-        # 24h écoulées → abandon quelle que soit la réponse du provider.
-        if payment.gateway_initiated_at and payment.gateway_initiated_at <= timeout_threshold:
-            with transaction.atomic():
-                payment.statut = Payment.Statut.REJETE
-                payment.motif_rejet = "Timeout — aucune confirmation sous 24h."
-                payment.save(update_fields=["statut", "motif_rejet", "updated_at"])
-                summary["timed_out"] += 1
-            continue
-
         if idx > 0:
             time.sleep(INTER_CALL_DELAY)
 
@@ -73,6 +80,10 @@ def reconcile_pending_payments(*, batch_size: int = 100) -> dict:
             provider = get_provider(payment.provider_code)
             current = provider.check_status(payment)
         except (ProviderError, ValueError) as exc:
+            if "TRANSACTION_NOT_FOUND" in str(exc) and payment.created_at <= unknown_threshold:
+                _give_up(payment, "Demande jamais reçue par le service de paiement.")
+                summary["rejete"] += 1
+                continue
             if "TOO_MANY_REQUESTS" in str(exc):
                 logger.info("Tara throttle sur Payment #%s — pause %ss", payment.id, RATE_LIMIT_RETRY_DELAY)
                 time.sleep(RATE_LIMIT_RETRY_DELAY)
@@ -101,6 +112,11 @@ def reconcile_pending_payments(*, batch_size: int = 100) -> dict:
             except Exception:  # noqa: BLE001
                 logger.exception("handle_webhook_event KO Payment #%s", payment.id)
                 summary["errors"] += 1
+        elif payment.created_at <= timeout_threshold:
+            # On n'abandonne qu'APRÈS avoir demandé à Tara : un paiement débité
+            # pendant une longue panne reste récupérable.
+            _give_up(payment, "Aucune confirmation sous 24 h.")
+            summary["timed_out"] += 1
         else:
             summary["still_pending"] += 1
 

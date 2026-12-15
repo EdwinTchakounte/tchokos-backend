@@ -4,6 +4,7 @@ from urllib.parse import quote
 
 from django.db import transaction
 from django.db.models import Q, F
+from django.utils.html import escape
 from rest_framework import viewsets, mixins, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
@@ -12,7 +13,7 @@ from rest_framework.response import Response
 from catalog.models import Category, Product
 from orders.models import Order, OrderItem
 from delivery.models import DeliveryZone, Delivery, Courier
-from siteconfig.models import BrandSettings
+from siteconfig.models import BrandSettings, ContactMessage
 from integrations import brevo
 from integrations import tara
 from integrations import openrouter
@@ -138,10 +139,7 @@ def chat(request):
     try:
         reply = openrouter.chat(clean, locale=locale)
     except openrouter.OpenRouterError:
-        reply = (
-            "Désolé, je n'arrive pas à répondre pour le moment. Écrivez-nous sur "
-            "WhatsApp au +237 673 398 046 🙏"
-        )
+        reply = openrouter.fallback_reply(locale)
     return Response({"reply": reply})
 
 
@@ -335,10 +333,10 @@ def create_order(request):
                 subject=f"Nouvelle commande {order.reference}",
                 html_content=(
                     f"<h2>Nouvelle commande {order.reference}</h2>"
-                    f"<p><b>Client :</b> {order.customer_name} — {order.phone}</p>"
-                    f"<p><b>Ville :</b> {order.city or '—'}</p>"
+                    f"<p><b>Client :</b> {escape(order.customer_name)} — {escape(order.phone)}</p>"
+                    f"<p><b>Ville :</b> {escape(order.city or '—')}</p>"
                     f"<p><b>Total :</b> {_fmt(order.total)} FCFA</p>"
-                    "<ul>" + "".join(f"<li>{l}</li>" for l in lines) + "</ul>"
+                    "<ul>" + "".join(f"<li>{escape(l)}</li>" for l in lines) + "</ul>"
                 ),
             )
         except brevo.BrevoError:
@@ -392,6 +390,14 @@ def contact(request):
     data = serializer.validated_data
     settings_obj = BrandSettings.load(request_or_site=request)
 
+    # Conservé en base d'abord : un e-mail perdu ne fait plus perdre le message.
+    saved = ContactMessage.objects.create(
+        name=data["name"],
+        email=data.get("email", ""),
+        phone=data.get("phone", ""),
+        message=data["message"],
+    )
+
     if settings_obj.email:
         try:
             brevo.send_email(
@@ -400,16 +406,14 @@ def contact(request):
                 subject=f"Message de contact — {data['name']}",
                 reply_to=data.get("email") or None,
                 html_content=(
-                    f"<p><b>De :</b> {data['name']}</p>"
-                    f"<p><b>Email :</b> {data.get('email') or '—'}</p>"
-                    f"<p><b>Téléphone :</b> {data.get('phone') or '—'}</p>"
-                    f"<p>{data['message']}</p>"
+                    f"<p><b>De :</b> {escape(data['name'])}</p>"
+                    f"<p><b>Email :</b> {escape(data.get('email') or '—')}</p>"
+                    f"<p><b>Téléphone :</b> {escape(data.get('phone') or '—')}</p>"
+                    f"<p>{escape(data['message'])}</p>"
                 ),
             )
+            saved.email_sent = True
+            saved.save(update_fields=["email_sent"])
         except brevo.BrevoError:
-            logger.exception("Echec envoi email contact")
-            return Response(
-                {"detail": "Envoi impossible pour le moment."},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
+            logger.exception("Echec envoi email contact (message #%s conservé)", saved.pk)
     return Response({"detail": "Message envoyé. Merci !"}, status=status.HTTP_201_CREATED)

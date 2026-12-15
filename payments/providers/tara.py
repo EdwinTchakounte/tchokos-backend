@@ -117,7 +117,12 @@ class TaraProvider(PaymentProviderBase):
             "businessId": self.business_id,
             "productId": str(payment.idempotency_key),
         }
-        data = self._post("/api/tara/transactions/status", payload)
+        data = self._post("/api/tara/transactions/status", payload, business_check=False)
+        if (data.get("status") or "").upper() == "ERROR":
+            # Erreur de consultation (ex. TRANSACTION_NOT_FOUND), pas un refus.
+            raise ProviderError(
+                f"Tara erreur métier : {data.get('message') or 'inconnue'}", raw=data
+            )
         raw_status = (data.get("status") or "").upper()
         return _STATUS_MAP.get(raw_status, "en_attente")
 
@@ -191,7 +196,7 @@ class TaraProvider(PaymentProviderBase):
         base = getattr(settings, "FRONTEND_URL", "").rstrip("/")
         return f"{base}/" if base else ""
 
-    def _post(self, path: str, payload: dict) -> dict:
+    def _post(self, path: str, payload: dict, *, business_check: bool = True) -> dict:
         try:
             response = requests.post(
                 f"{self.BASE_URL}{path}", json=payload, timeout=self.TIMEOUT_SECONDS
@@ -215,13 +220,18 @@ class TaraProvider(PaymentProviderBase):
                 retryable=False,
             ) from exc
 
+        if not isinstance(data, dict):
+            raise ProviderError(f"Réponse Tara inattendue sur {path}", retryable=False)
+
         if response.status_code >= 400:
             raise ProviderError(
                 f"Tara erreur sur {path}: {data.get('message') or response.status_code}",
                 retryable=False,
                 raw=data,
             )
-        if (data.get("status") or "").upper() in {"ERROR", "FAILED"}:
+        if business_check and (data.get("status") or "").upper() in {
+            "ERROR", "FAILED", "FAILURE",
+        }:
             raise ProviderError(
                 f"Tara erreur métier : {data.get('message') or 'inconnue'}",
                 retryable=False,
@@ -253,6 +263,7 @@ _STATUS_MAP: dict[str, str] = {
     "PENDING": "en_attente",
     "INITIATED": "en_attente",
     "FAILED": "rejete",
+    "FAILURE": "rejete",  # valeur réellement renvoyée par Tara (webhook et statut)
     "REJECTED": "rejete",
     "CANCELLED": "rejete",
     "ERROR": "rejete",
