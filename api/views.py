@@ -14,9 +14,9 @@ from catalog.models import Category, Product
 from orders.models import Order, OrderItem
 from delivery.models import DeliveryZone, Delivery, Courier
 from siteconfig.models import BrandSettings, ContactMessage
+from vendors.models import ShopProduct, Vendor
 from integrations import brevo
 from integrations import tara
-from integrations import openrouter
 from integrations import sendo
 
 from .serializers import (
@@ -123,26 +123,6 @@ def site_config(request):
     })
 
 
-@api_view(["POST"])
-def chat(request):
-    """Assistant Tchokos (chatbot via OpenRouter)."""
-    messages = request.data.get("messages") or []
-    if not isinstance(messages, list) or not messages:
-        return Response({"detail": "messages requis."}, status=status.HTTP_400_BAD_REQUEST)
-    # Nettoie / borne l'historique
-    clean = [
-        {"role": m.get("role", "user"), "content": str(m.get("content", ""))[:2000]}
-        for m in messages
-        if m.get("content")
-    ][-12:]
-    locale = request.data.get("locale")  # "fr" | "en" (transmise par le frontend bilingue)
-    try:
-        reply = openrouter.chat(clean, locale=locale)
-    except openrouter.OpenRouterError:
-        reply = openrouter.fallback_reply(locale)
-    return Response({"reply": reply})
-
-
 @api_view(["GET"])
 def delivery_zones(request):
     zones = DeliveryZone.objects.filter(is_active=True)
@@ -221,6 +201,28 @@ def create_order(request):
     product_ids = [it["product_id"] for it in data["items"]]
     products = {p.id: p for p in Product.objects.filter(id__in=product_ids)}
 
+    # Articles venus d'une boutique revendeur : prix et marge calculés ICI, jamais
+    # d'après le navigateur. Boutique suspendue ou article retiré → prix Tchokos.
+    selections = {
+        (s.vendor.code, s.product_id): s
+        for s in ShopProduct.objects.select_related("vendor", "product").filter(
+            vendor__in=Vendor.objects.public(),
+            vendor__code__in=[it["shop"] for it in data["items"] if it.get("shop")],
+            product_id__in=product_ids,
+        )
+    }
+    for it in data["items"]:
+        it["selection"] = selections.get((it.get("shop"), it["product_id"]))
+        product = products[it["product_id"]]
+        it["price"] = it["selection"].price if it["selection"] else int(product.price)
+        if it.get("unit_price") is not None and it["price"] > it["unit_price"]:
+            return Response(
+                {"items": [f"Le prix de « {product.name} » a changé : il est maintenant de "
+                           f"{_fmt(it['price'])} FCFA. Retirez l'article du panier puis "
+                           "ajoutez-le de nouveau."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
     # Zone de livraison (optionnelle) → frais. Ignorée si paiement sans livraison.
     zone = None
     if with_delivery and data.get("zone_id"):
@@ -249,14 +251,16 @@ def create_order(request):
                 order=order,
                 product=product,
                 product_name=product.name,
-                unit_price=product.price,
+                unit_price=it["price"],
                 quantity=it["quantity"],
                 size=it.get("size", ""),
+                reseller=it["selection"].vendor if it["selection"] else None,
+                reseller_margin=it["selection"].effective_margin if it["selection"] else 0,
             )
             lines.append(
                 f"• {it['quantity']} × {product.name}"
                 + (f" (taille {it['size']})" if it.get("size") else "")
-                + f" — {_fmt(product.price * it['quantity'])} FCFA"
+                + f" — {_fmt(it['price'] * it['quantity'])} FCFA"
             )
         order.recompute_total()
         order.save(update_fields=["total"])
@@ -279,6 +283,10 @@ def create_order(request):
             f"\n\nLivraison ({zone.name}) : {_fmt(zone.fee)} FCFA"
             f"\nTotal à payer : {_fmt(order.grand_total)} FCFA"
         )
+    elif with_delivery:
+        delivery_lines = "\n\nLivraison : frais à confirmer ensemble"
+    else:
+        delivery_lines = "\n\nRetrait en boutique à Akwa"
     msg = (
         f"Bonjour Tchokos 👋\nJe souhaite commander (réf {order.reference}) :\n"
         + "\n".join(lines)
@@ -287,6 +295,7 @@ def create_order(request):
         + f"\nNom : {order.customer_name}"
         + (f"\nZone : {zone.name}" if zone else "")
         + (f"\nVille : {order.city}" if order.city and not zone else "")
+        + (f"\nAdresse : {order.address}" if order.address else "")
     )
     wa_number = settings_obj.whatsapp_number or ""
     wa_link = f"https://wa.me/{wa_number}?text={quote(msg)}" if wa_number else ""

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from django.core.management.base import BaseCommand
 
+from arrivals.services import expire_pending
 from payments.models import Payment
 from payments.services import handle_webhook_event
 from payments.tasks import reconcile_pending_payments
@@ -53,3 +54,5 @@ class Command(BaseCommand):
 
         summary = reconcile_pending_payments(batch_size=opts["batch_size"])
         self.stdout.write(self.style.SUCCESS(f"reconcile_pending_payments → {summary}"))
+        if expired := expire_pending():
+            self.stdout.write(f"{expired} réservation(s) sans acompte libérée(s)")

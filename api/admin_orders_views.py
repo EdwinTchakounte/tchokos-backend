@@ -6,6 +6,7 @@ suivi des encaissements Tara. Réservé aux admins (`IsAdminRole`).
 from __future__ import annotations
 
 import logging
+import secrets
 from urllib.parse import quote
 
 from datetime import date, timedelta
@@ -169,6 +170,8 @@ def admin_order_detail(request, pk):
             "quantity": it.quantity,
             "size": it.size,
             "line_total": str(it.line_total),
+            "reseller": it.reseller.shop_name if it.reseller_id else "",
+            "reseller_gain": str(it.reseller_gain),
         }
         for it in order.items.all()
     ]
@@ -206,6 +209,8 @@ def admin_order_detail(request, pk):
             "total": str(order.total),
             "delivery_fee": str(order.delivery_fee),
             "grand_total": str(order.grand_total),
+            "amount_paid": str(order.amount_paid),
+            "amount_due": str(order.amount_due),
             "created_at": order.created_at.isoformat(),
             "items": items,
             "payments": payments,
@@ -287,6 +292,38 @@ def admin_payments(request):
         data["customer_name"] = p.order.customer_name
         results.append(data)
     return Response({"count": count, "limit": limit, "offset": offset, "results": results})
+
+
+@api_view(["POST"])
+@permission_classes([IsAdminRole])
+def admin_payment_test(request):
+    """Vrai paiement de petit montant, pour valider le circuit Tara de bout en bout.
+
+    L'argent est réellement débité du téléphone indiqué et arrive sur le compte
+    Tara de Tchokos. La commande créée est nommée « Test de paiement ».
+    """
+    from payments.services import start_order_payment
+    from trust.normalize import phone_key
+
+    phone = phone_key(str(request.data.get("phone") or ""))
+    if not (len(phone) == 9 and phone.startswith("6")):
+        return Response({"detail": "Numéro MTN ou Orange à 9 chiffres, commençant par 6."},
+                        status=status.HTTP_400_BAD_REQUEST)
+    try:
+        amount = int(request.data.get("amount") or 100)
+    except (TypeError, ValueError):
+        amount = 0
+    if not 100 <= amount <= 1000:
+        return Response({"detail": "Montant de test : entre 100 et 1 000 FCFA."},
+                        status=status.HTTP_400_BAD_REQUEST)
+    order = Order.objects.create(
+        reference="TST-" + secrets.token_hex(3).upper(), user=request.user,
+        customer_name="Test de paiement", phone=phone, channel=Order.Channel.TARA,
+        total=amount, note="Essai lancé depuis l'administration.",
+    )
+    payment, _url, _raw = start_order_payment(order, phone=phone)
+    return Response({"reference": order.reference, "statut": payment.statut,
+                     "motif_rejet": payment.motif_rejet}, status=status.HTTP_201_CREATED)
 
 
 # ---------------------------------------------------------------------------

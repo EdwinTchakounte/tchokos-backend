@@ -7,29 +7,10 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 
 from delivery.models import DeliveryZone, Courier
+from delivery.proposed_zones import ZONES
 
 User = get_user_model()
 DEMO_PASSWORD = "tchokos123"
-
-# (nom, frais FCFA, délai estimé min)
-ZONES = [
-    ("Akwa", 1000, 30),
-    ("Bonanjo", 1000, 30),
-    ("Bali", 1000, 35),
-    ("Deïdo", 1500, 40),
-    ("Bonapriso", 1500, 40),
-    ("New Bell", 1500, 45),
-    ("Ndokotti", 1500, 45),
-    ("Bépanda", 1500, 45),
-    ("Bonamoussadi", 2000, 55),
-    ("Makèpè", 2000, 55),
-    ("Logpom", 2500, 70),
-    ("Logbessou", 2500, 70),
-    ("Bonabéri", 2500, 75),
-    ("Village", 2000, 60),
-    ("Yassa", 3000, 80),
-    ("PK (PK8–PK14)", 3000, 90),
-]
 
 COURIERS = [
     ("Patrick Mbarga", "patrick@tchokos-sarl.com", "237670000001", ["Akwa", "Bonanjo", "Bali", "Deïdo"]),

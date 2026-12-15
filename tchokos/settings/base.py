@@ -48,6 +48,8 @@ INSTALLED_APPS = [
     "delivery",
     "payments",
     "vendors",
+    "arrivals",
+    "trust",
     "siteconfig",
     "integrations",
     "api",
@@ -243,6 +245,8 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 24,
+    # Formulaires ouverts à tous : limite par adresse IP (cf. api/throttles.py).
+    "DEFAULT_THROTTLE_RATES": {"verify": "30/min", "public_form": "10/min"},
 }
 
 # ---------------------------------------------------------------------------
@@ -299,10 +303,6 @@ PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", "http://localhost:8010")
 # contrôle de montant). Réservés à la recette locale.
 PAYMENTS_TEST_AUTO_VALIDATE = env_bool("PAYMENTS_TEST_AUTO_VALIDATE", False)
 PAYMENTS_TEST_ALLOW_ANY_AMOUNT = env_bool("PAYMENTS_TEST_ALLOW_ANY_AMOUNT", False)
-
-# OpenRouter (chatbot / assistant Tchokos)
-OPENROUTER_API_KEY = env("OPENROUTER_API_KEY")
-OPENROUTER_MODEL = env("OPENROUTER_MODEL", "openai/gpt-4o-mini")
 
 # Sendo (plateforme de suivi de livraison — branchement externe)
 SENDO_API_URL = env("SENDO_API_URL", "")

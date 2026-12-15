@@ -52,6 +52,7 @@ class ProductListSerializer(serializers.ModelSerializer):
     hover_image = serializers.SerializerMethodField()
     discount_percent = serializers.IntegerField(read_only=True)
     in_stock = serializers.BooleanField(read_only=True)
+    has_sizes = serializers.SerializerMethodField()
     rating_avg = serializers.ReadOnlyField()
     rating_count = serializers.ReadOnlyField()
 
@@ -59,10 +60,13 @@ class ProductListSerializer(serializers.ModelSerializer):
         model = Product
         fields = [
             "id", "name", "slug", "brand", "price", "compare_at_price",
-            "discount_percent", "badge", "target", "in_stock",
+            "discount_percent", "badge", "target", "in_stock", "has_sizes",
             "rating_avg", "rating_count",
             "category_slug", "category_name", "image", "hover_image",
         ]
+
+    def get_has_sizes(self, obj):
+        return bool(obj.sizes.strip(", "))
 
     def _img_url(self, img):
         if img.image:
@@ -116,6 +120,11 @@ class OrderItemInputSerializer(serializers.Serializer):
     product_id = serializers.IntegerField()
     quantity = serializers.IntegerField(min_value=1, default=1)
     size = serializers.CharField(required=False, allow_blank=True, max_length=30)
+    # Boutique revendeur d'où vient l'article, et prix vu par le client.
+    shop = serializers.SlugField(required=False, allow_blank=True, max_length=60)
+    unit_price = serializers.DecimalField(
+        required=False, allow_null=True, max_digits=12, decimal_places=2
+    )
 
 
 class OrderCreateSerializer(serializers.Serializer):

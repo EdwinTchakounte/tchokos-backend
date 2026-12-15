@@ -36,12 +36,12 @@ if settings.DEBUG:
 # Fichiers média (photos produits téléversées) : servis par Django, y compris en
 # prod. Le nginx central partagé (`backend-nginx-1`) ne monte PAS le volume média
 # de Tchokos ; il proxifie donc /media/ vers ce conteneur, qui lit le fichier
-# depuis MEDIA_ROOT (volume media_volume). `serve` fonctionne quel que soit DEBUG.
+# depuis MEDIA_ROOT (volume media_volume), par morceaux si demandé (vidéos iPhone).
 from django.urls import re_path  # noqa: E402
-from django.views.static import serve as media_serve  # noqa: E402
+from .media import media_serve  # noqa: E402
 
 urlpatterns += [
-    re_path(r"^media/(?P<path>.*)$", media_serve, {"document_root": settings.MEDIA_ROOT}),
+    re_path(r"^media/(?P<path>.*)$", media_serve),
 ]
 
 urlpatterns = urlpatterns + [

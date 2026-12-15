@@ -45,8 +45,12 @@ def init_payin_for_payment(
     return result.payment_url, result.provider_reference, result.raw or {}
 
 
-def start_order_payment(order, *, phone: str, network: str = "") -> tuple[Payment, str | None, dict]:
+def start_order_payment(
+    order, *, phone: str, network: str = "", amount=None
+) -> tuple[Payment, str | None, dict]:
     """Crée un Payment ``en_attente`` pour une commande et initie le payin Tara.
+
+    ``amount`` : acompte à demander ; par défaut, le total de la commande.
 
     Anti double-tap : réutilise un Payment ``en_attente`` récent (< 2 min) de la
     même commande plutôt que de déclencher un second STK Push. Retourne
@@ -69,7 +73,7 @@ def start_order_payment(order, *, phone: str, network: str = "") -> tuple[Paymen
     payment = Payment.objects.create(
         order=order,
         user=order.user,
-        montant=order.grand_total,
+        montant=order.grand_total if amount is None else amount,
         source=Payment.Source.MOBILE_MONEY,
         statut=Payment.Statut.EN_ATTENTE,
         provider_code="tara",
@@ -249,6 +253,10 @@ def _reject(payment: Payment, *, raw: dict) -> Payment:
     payment.statut = Payment.Statut.REJETE
     payment.motif_rejet = (raw.get("message") or raw.get("reason") or MOTIF_REFUS)[:500]
     payment.save(update_fields=["statut", "motif_rejet", "updated_at"])
+    if hasattr(payment.order, "reservation"):
+        from arrivals.services import release
+
+        release(payment.order)
     return payment
 
 
@@ -266,6 +274,13 @@ def _hook_order_paid(payment: Payment, _raw: dict) -> None:
     from orders.models import Order
 
     order = payment.order
+    # Acompte d'un arrivage : la commande est réservée, pas encore soldée.
+    if hasattr(order, "reservation"):
+        from arrivals.services import confirm
+
+        confirm(order)
+        return
+
     # Passe la commande à PAID (sans rétrograder une commande déjà livrée).
     if order.status not in (Order.Status.PAID, Order.Status.DELIVERED):
         order.status = Order.Status.PAID

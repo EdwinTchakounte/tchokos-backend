@@ -259,6 +259,27 @@ def admin_delivery_zones(request):
     return Response([_zone_dict(z) for z in zones])
 
 
+@api_view(["POST"])
+@permission_classes([IsAdminRole])
+def admin_delivery_zones_prefill(request):
+    """Ajoute les quartiers de Douala avec un tarif proposé, HORS LIGNE.
+
+    Rien n'est visible des clients tant que l'équipe n'a pas vérifié puis activé
+    chaque quartier. Un quartier déjà présent n'est pas modifié.
+    """
+    from delivery.proposed_zones import ZONES
+
+    known = {n.lower() for n in DeliveryZone.objects.values_list("name", flat=True)}
+    created = [
+        DeliveryZone.objects.create(
+            name=name, city="Douala", fee=fee, eta_minutes=eta, order=i, is_active=False
+        )
+        for i, (name, fee, eta) in enumerate(ZONES)
+        if name.lower() not in known
+    ]
+    return Response({"created": len(created)}, status=status.HTTP_201_CREATED)
+
+
 @api_view(["PATCH", "DELETE"])
 @permission_classes([IsAdminRole])
 def admin_delivery_zone_detail(request, pk):

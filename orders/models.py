@@ -96,6 +96,14 @@ class Order(models.Model):
     def grand_total(self):
         return self.total + self.delivery_fee
 
+    @property
+    def amount_paid(self):
+        return sum(p.montant for p in self.payments.all() if p.statut == "valide")
+
+    @property
+    def amount_due(self):
+        return max(0, self.grand_total - self.amount_paid)
+
 
 class OrderItem(models.Model):
     order = models.ForeignKey(Order, related_name="items", on_delete=models.CASCADE)
@@ -107,6 +115,16 @@ class OrderItem(models.Model):
     quantity = models.PositiveIntegerField(_("quantité"), default=1)
     size = models.CharField(_("taille"), max_length=30, blank=True)
 
+    # Vente apportée par un revendeur : sa marge est incluse dans unit_price.
+    reseller = models.ForeignKey(
+        "vendors.Vendor", verbose_name=_("revendeur"), related_name="sales",
+        on_delete=models.SET_NULL, null=True, blank=True,
+    )
+    reseller_margin = models.DecimalField(
+        _("marge revendeur (FCFA)"), max_digits=12, decimal_places=0, default=0
+    )
+    reseller_paid_at = models.DateTimeField(_("gain versé le"), null=True, blank=True)
+
     class Meta:
         verbose_name = _("ligne de commande")
         verbose_name_plural = _("lignes de commande")
@@ -117,3 +135,7 @@ class OrderItem(models.Model):
     @property
     def line_total(self):
         return self.unit_price * self.quantity
+
+    @property
+    def reseller_gain(self):
+        return self.reseller_margin * self.quantity
