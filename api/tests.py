@@ -165,6 +165,13 @@ class PaiementTests(Base):
         self.assertEqual(Payment.objects.get().statut, "en_attente")
         self.assertEqual(Order.objects.get().status, "new")
 
+    def test_webhook_sans_cle_ne_vise_pas_un_paiement_sans_reference(self):
+        self.pay(requests.Timeout())  # reference_externe vide
+        with patch(TARA) as post:
+            res = self.webhook(phoneNumber="237699999999", status="SUCCESS")
+        self.assertEqual(res.status_code, 404)
+        post.assert_not_called()
+
     def test_webhook_par_telephone_confirme_par_tara(self):
         self.pay()
         with patch(TARA, return_value=reply({"status": "SUCCESS"})):

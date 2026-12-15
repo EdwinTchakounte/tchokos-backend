@@ -134,9 +134,12 @@ def handle_webhook_event(
 
     # Stratégie 2 — reference_externe == clé ou provider_reference.
     if payment is None:
-        candidates = Payment.objects.select_for_update().filter(
-            reference_externe=str(payment_idempotency_key)
-        )
+        # Une clé vide correspondrait à tous les paiements sans référence.
+        candidates = Payment.objects.none()
+        if payment_idempotency_key:
+            candidates = Payment.objects.select_for_update().filter(
+                reference_externe=str(payment_idempotency_key)
+            )
         if not candidates.exists() and provider_reference:
             candidates = Payment.objects.select_for_update().filter(
                 reference_externe=str(provider_reference)
