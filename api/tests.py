@@ -276,3 +276,10 @@ class ImagesTests(Base):
         self.assertEqual(self.product.image_url, "")
         self.assertEqual(autre.image_url, "https://images.unsplash.com/x")
         self.assertIsNone(self.client.get(f"/api/products/{self.product.slug}/").json()["image"])
+
+    def test_visuels_de_categories_retires(self):
+        migration = importlib.import_module("catalog.migrations.0007_categories_tchokos_shop")
+        Category.objects.update(image_url="https://tchokos.shop/images/shoe-2.png")
+        migration.forwards(apps, None)
+        data = self.client.get("/api/categories/").json()["results"]
+        self.assertFalse(data[0]["image"])
